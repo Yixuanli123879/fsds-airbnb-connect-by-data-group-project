@@ -1,0 +1,1312 @@
+---
+title: Group Assignment
+jupyter: python3
+---
+
+
+
+## QUESTION1: Is airbnb "out of control" in London?
+### INTRODUCTION
+#### Background
+The political scandal about the advisor in the area of social mobility has sparked the discussion of social inequity and the regulation in Airbnb. Facing this question, the opposition claimed that Airbnb is 'out of control' in London. However, we cannot identity individual behavior as social problem.
+To figure out whether Airbnb is 'out of control' in London，this study examines Airbnb activity in London through two dimensions: the availability of entire-home listings to the 90-night rule, and the spatial distribution of these listings([Camden Council, n.d.](https://www.camden.gov.uk/short-term-lettings-planning-permission)).
+In London, residential short-term letting beyond 90 nights in a calender year requires relevant planning permission.The study identifies entire-home listings available for more than 90 nights over the following 365 days and examines whether their planning-permission status can be verified. It then investigates where these listings are concentrated across London.
+#### Hypothesis
+##### H1-High availability
+More than half of entire-home Airbnb listings in London are available for more than 90 nights over the following 365 days.
+##### H2-Spatial concentration
+The listings in Aribnb are concentrated in particular London boroughs.
+the proportion of entire home is high compared to those who shared rooms of their house with guests.
+#### Data and methods
+##### Data
+The study uses the supplied London Airbnb listings dataset, containing 91,954 records, with recorded scrape dates between 18 and 23 September 2026.
+| Variable | Purpose |
+|---|---|
+| `id` | Identify listing records and check duplicates |
+| `availability_365` | Identify listings available for more than 90 nights |
+| `license` | Examine available permission information |
+| `room_type` | Restrict the analysis to entire-home listings |
+| `property_type`, `minimum_nights` | Flag accommodation types and minimum-stay requirements needing further review |
+| `neighbourhood_cleansed` | Compare London boroughs |
+| `latitude`, `longitude` | Map listing locations |
+| `last_scraped`, `source` | Assess data coverage and records retained from previous scrapes |
+##### Method
+##### 1.Data cleaning
+The data will be checked for duplicate listing IDs, missing values, inconsistent categories and invalid numerical or geographical values.
+##### 2.Spatial analysis
+The selected listings will be mapped and aggregated by borough.
+##### 3.Constructing the dataset for 90-days rule
+Proposed steps:
+- From the overall dataset, select listings that are available for more than 90 nights per year.
+- Record planning-permission status as **unverified**, because the `license` field is missing for all records. Retain the selected records at this stage.
+- Restrict the analysis to entire-home listings (`room_type == "Entire home/apt"`).
+- Map the selected listings and compare their numbers and their proportions of all entire-home listings within each borough.
+##### 4.Interpretation
+
+### 1.Cleaning data
+#### 1.1 read data and check the data
+
+```{python}
+# read data and check the data
+from pathlib import Path
+import pandas as pd
+
+# define the input and output pathway
+PROJECT_DIR = Path.cwd()
+RAW_FILE = PROJECT_DIR / "data" / "listings.csv"
+OUTPUT_DIR = PROJECT_DIR / "outputs"
+
+# Preserve listing identifiers as text.
+df_raw = pd.read_csv(
+    RAW_FILE,
+    dtype={"id": "string"},
+    low_memory=False
+)
+
+# Record the software version and initial dataset size.
+print(f"Pandas version: {pd.__version__}")
+print(f"Source file: {RAW_FILE.relative_to(PROJECT_DIR)}")
+print(f"Rows: {df_raw.shape[0]:,}")
+print(f"Columns: {df_raw.shape[1]}")
+```
+
+#### 1.2 Select variables and inspect missing
+In this step, we select variables relating with this mission and check the data type and missing value.
+
+```{python}
+# Select variables required for the analysis.
+analysis_columns = [
+    "id",
+    "availability_365",
+    "license",
+    "room_type",
+    "property_type",
+    "minimum_nights",
+    "neighbourhood_cleansed",
+    "latitude",
+    "longitude",
+    "last_scraped",
+    "calendar_last_scraped",
+    "source"
+]
+
+# Check that all required columns exist.
+missing_columns = [
+    column for column in analysis_columns
+    if column not in df_raw.columns
+]
+
+if missing_columns:
+    raise ValueError(f"Required columns are missing: {missing_columns}")
+
+# Create a separate working copy.
+df_work = df_raw[analysis_columns].copy()
+
+# Summarise data types and missing values.
+field_summary = pd.DataFrame({
+    "data_type": df_work.dtypes.astype(str),
+    "missing_count": df_work.isna().sum(),
+    "missing_pct": (
+        df_work.isna().mean() * 100
+    ).round(2)
+})
+
+display(field_summary)
+```
+
+According the summary, The license field is missing for all records, which means 
+planning-permission information is unavailable in the data set.Selected listings are therefore classified as unverified.
+
+```{python}
+# Check missing and duplicated listing identifiers.
+nonmissing_ids = df_work["id"].dropna()
+
+print(f"Working dataset rows: {len(df_work):,}")
+print(f"Missing listing IDs: {df_work['id'].isna().sum():,}")
+print(f"Duplicate listing IDs: {nonmissing_ids.duplicated().sum():,}")
+
+# Inspect room categories, including missing values.
+room_type_summary = (
+    df_work["room_type"]
+    .value_counts(dropna=False)
+    .rename_axis("room_type")
+    .reset_index(name="listing_count")
+)
+
+display(room_type_summary)
+```
+
+#### 1.3 Handling the missing 
+The original license field is retained as missing. A separate variable,
+`planning_permission_status`, is assigned the value "unverified".
+Missing minimum-stay and source values are retained, but we standardise formats to improve readability.
+No records are removed at this stage.
+
+```{python}
+# Create a separate working dataset for cleaning.
+df_clean = df_work.copy()
+
+# Standardise text fields and whitespace-only missing values.
+text_columns = [
+    "id",
+    "license",
+    "room_type",
+    "property_type",
+    "neighbourhood_cleansed",
+    "source"
+]
+
+for column in text_columns:
+    df_clean[column] = (
+        df_clean[column]
+        .astype("string")
+        .str.strip()
+        .replace("", pd.NA)
+    )
+
+# Retain missing minimum-stay values using a nullable integer type.
+df_clean["minimum_nights"] = pd.to_numeric(
+    df_clean["minimum_nights"],
+    errors="raise"
+).astype("Int64")
+
+# Record permission as unverified without changing the original license field.
+df_clean["planning_permission_status"] = "unverified"
+
+# Summarise missing values after processing.
+check_columns = [
+    "license",
+    "minimum_nights",
+    "source",
+    "planning_permission_status"
+]
+
+missing_after = pd.DataFrame({
+    "missing_count": df_clean[check_columns].isna().sum(),
+    "missing_pct": (
+        df_clean[check_columns].isna().mean() * 100
+    ).round(2)
+})
+
+display(missing_after)
+
+print(f"Rows before processing: {len(df_work):,}")
+print(f"Rows after processing: {len(df_clean):,}")
+
+display(
+    df_clean["planning_permission_status"]
+    .value_counts(dropna=False)
+    .to_frame("listing_count")
+)
+```
+
+#### 1.4 Standardising datas and numerical values
+Scrape dates are converted to datetime values. Availability is stored as a nullable integer, and geographical coordinates are stored as numeric values. Conversion errors will be reported for inspection.
+
+```{python}
+# Convert scrape dates to datetime values.
+date_columns = [
+    "last_scraped",
+    "calendar_last_scraped"
+]
+
+for column in date_columns:
+    df_clean[column] = pd.to_datetime(
+        df_clean[column],
+        format="%Y-%m-%d",
+        errors="raise"
+    )
+
+# Standardise availability as a nullable integer.
+df_clean["availability_365"] = pd.to_numeric(
+    df_clean["availability_365"],
+    errors="raise"
+).astype("Int64")
+
+# Standardise coordinates as numeric values.
+for column in ["latitude", "longitude"]:
+    df_clean[column] = pd.to_numeric(
+        df_clean[column],
+        errors="raise"
+    ).astype("Float64")
+
+# Check the resulting data types.
+type_check_columns = [
+    "availability_365",
+    "minimum_nights",
+    "latitude",
+    "longitude",
+    "last_scraped",
+    "calendar_last_scraped"
+]
+
+display(
+    df_clean[type_check_columns]
+    .dtypes
+    .to_frame("data_type")
+)
+
+# Inspect the date coverage of the dataset.
+display(df_clean[date_columns].agg(["min", "max"]))
+```
+
+#### 1.5 Checking anomalies of listing IDs, availablity values and coordinates 
+
+```{python}
+# Identify non-missing values outside valid numerical ranges.
+invalid_availability = (
+    df_clean["availability_365"].notna()
+    & ~df_clean["availability_365"].between(0, 365)
+)
+
+invalid_latitude = (
+    df_clean["latitude"].notna()
+    & ~df_clean["latitude"].between(-90, 90)
+)
+
+invalid_longitude = (
+    df_clean["longitude"].notna()
+    & ~df_clean["longitude"].between(-180, 180)
+)
+
+# Summarise data-quality issues.
+validation_summary = pd.Series({
+    "Missing listing IDs":
+        df_clean["id"].isna().sum(),
+
+    "Duplicate listing IDs":
+        df_clean["id"].dropna().duplicated().sum(),
+
+    "Missing availability":
+        df_clean["availability_365"].isna().sum(),
+
+    "Availability outside 0–365":
+        invalid_availability.sum(),
+
+    "Missing borough":
+        df_clean["neighbourhood_cleansed"].isna().sum(),
+
+    "Missing latitude":
+        df_clean["latitude"].isna().sum(),
+
+    "Missing longitude":
+        df_clean["longitude"].isna().sum(),
+
+    "Latitude outside -90–90":
+        invalid_latitude.sum(),
+
+    "Longitude outside -180–180":
+        invalid_longitude.sum()
+}, name="record_count").to_frame()
+
+display(validation_summary)
+
+# Inspect the observed numerical ranges.
+display(
+    df_clean[
+        ["availability_365", "latitude", "longitude"]
+    ].agg(["min", "max"])
+)
+```
+
+### 2.Spatial analysis
+#### 2.1 Borough-level aggregation
+Listing counts and their shares of all records in the dataset are mapped and aggregated by borough.
+
+```{python}
+# Count listing records in each borough.
+borough_counts_all = (
+    df_clean
+    .groupby("neighbourhood_cleansed", dropna=False)
+    .size()
+    .reset_index(name="listing_count")
+    .sort_values("listing_count", ascending=False)
+    .reset_index(drop=True)
+)
+
+# Calculate each borough's share of all listing records.
+borough_counts_all["share_of_all_listings_pct"] = (
+    borough_counts_all["listing_count"]
+    / len(df_clean) * 100
+).round(2)
+
+# Check that the aggregation retains every listing record.
+print(f"Number of boroughs: {len(borough_counts_all)}")
+print(f"Original listing records: {len(df_clean):,}")
+print(
+    f"Aggregated listing records: "
+    f"{borough_counts_all['listing_count'].sum():,}"
+)
+
+# Display the ten boroughs with the most listings.
+display(borough_counts_all.head(10))
+```
+
+#### 2.2 Spatial distribution of listing locations
+
+```{python}
+import matplotlib.pyplot as plt
+from math import cos, radians
+import geopandas as gpd
+from pyproj import Geod
+from matplotlib.lines import Line2D
+from mpl_toolkits.axes_grid1.anchored_artists import AnchoredSizeBar
+
+# Create a plotting dataset with complete coordinates.
+df_plot = df_clean.dropna(
+    subset=["longitude", "latitude"]
+).copy()
+
+fig, ax = plt.subplots(figsize=(10, 8))
+
+# Add borough outlines without polygon fill.
+boundary_path = (
+    PROJECT_DIR / "data" / "boundaries" / "london_boroughs.gpkg"
+)
+
+boroughs = gpd.read_file(boundary_path).to_crs(epsg=4326)
+
+boroughs.boundary.plot(
+    ax=ax,
+    color="#B8B8B8",
+    linewidth=0.6,
+    alpha=0.45,
+    zorder=0
+)
+
+boroughs.dissolve().boundary.plot(
+    ax=ax,
+    color="#B8B8B8",
+    linewidth=0.6,
+    alpha=1,
+    zorder=0.5
+)
+
+# Plot each listing as a small, transparent point.
+ax.scatter(
+    df_plot["longitude"].to_numpy(dtype=float),
+    df_plot["latitude"].to_numpy(dtype=float),
+    s=1,
+    alpha=0.75,
+    color="#336B87",
+    linewidths=0
+)
+
+# Adjust the aspect ratio for the study area's latitude.
+mean_latitude = float(df_plot["latitude"].mean())
+ax.set_aspect(1 / cos(radians(mean_latitude)))
+
+ax.set_title("Spatial distribution of Airbnb listings in London")
+ax.set_xlabel("Longitude (degrees)")
+ax.set_ylabel("Latitude (degrees)")
+
+# Place the legend.
+legend_handles = [
+    Line2D(
+        [], [], marker="o", linestyle="none",
+        color="#336B87", markersize=4,
+        label="Airbnb listing record"
+    ),
+    Line2D(
+        [], [], color="#B8B8B8", linewidth=0.6,
+        alpha=0.2,
+        label="Borough boundary"
+    ),
+    Line2D(
+        [], [], color="#B8B8B8", linewidth=0.6,
+        alpha=1,
+        label="Greater London boundary"
+    )
+]
+
+ax.legend(
+    handles=legend_handles,
+    loc="lower left",
+    bbox_to_anchor=(0.02, 0.03),
+    frameon=False,
+    fontsize=9
+)
+
+# Calibrate an approximate distance scale at the mean latitude.
+geod = Geod(ellps="WGS84")
+_, _, metres_per_degree = geod.inv(
+    0, mean_latitude,
+    1, mean_latitude
+)
+
+scale_bar = AnchoredSizeBar(
+    ax.transData,
+    size=10000 / metres_per_degree,
+    label="10 km ",
+    loc="lower right",
+    bbox_to_anchor=(0.97, 0.01),
+    bbox_transform=ax.transAxes,
+    frameon=False,
+    size_vertical=0.0015,
+    pad=0.4,
+    borderpad=0.8,
+    color="#333333"
+)
+ax.add_artist(scale_bar)
+
+# Use a thin grey outer frame.
+for spine in ax.spines.values():
+    spine.set_edgecolor("#B8B8B8")
+    spine.set_linewidth(0.7)
+fig.tight_layout()
+
+# Add a north arrow
+ax.annotate(
+    "",
+    xy=(0.94, 0.91),
+    xytext=(0.94, 0.83),
+    xycoords="axes fraction",
+    arrowprops=dict(
+        arrowstyle="-|>",
+        color="#333333",
+        linewidth=1
+    ),
+    zorder=5
+)
+
+ax.text(
+    0.94, 0.915,
+    "N",
+    transform=ax.transAxes,
+    ha="center",
+    va="bottom",
+    fontsize=11,
+    fontweight="bold",
+    color="#333333",
+    zorder=5
+)
+
+# Create the output directory if it does not exist.
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+# Save the figure.
+figure_path = OUTPUT_DIR / "airbnb_listing_locations.png"
+fig.savefig(figure_path, dpi=300, bbox_inches="tight")
+
+plt.show()
+
+print(f"Figure saved to: {figure_path}")
+```
+
+#### 2.3 Borough-level listing counts
+
+```{python}
+# Inspect the boundary dataset before joining listing counts.
+print(f"Boundary records: {len(boroughs)}")
+print(
+    "Boroughs in listing data:",
+    df_clean["neighbourhood_cleansed"].nunique()
+)
+
+print("Boundary columns:")
+print(boroughs.columns.tolist())
+
+# Preview attributes without the lengthy geometry column.
+display(
+    boroughs
+    .drop(columns=boroughs.geometry.name)
+    .head(5)
+)
+```
+
+```{python}
+# Join borough-level counts to the boundary polygons.
+borough_map = boroughs.merge(
+    borough_counts_all,
+    left_on="name",
+    right_on="neighbourhood_cleansed",
+    how="left",
+    validate="one_to_one",
+    indicator=True
+)
+
+# Check whether every boundary has matching listing data.
+unmatched_boundaries = borough_map.loc[
+    borough_map["_merge"] != "both",
+    ["name", "_merge"]
+]
+
+# Check whether any listing-data borough lacks a boundary.
+unmatched_counts = borough_counts_all.loc[
+    ~borough_counts_all["neighbourhood_cleansed"].isin(boroughs["name"]),
+    ["neighbourhood_cleansed", "listing_count"]
+]
+
+print(f"Boundary records: {len(borough_map)}")
+print(f"Unmatched boundary records: {len(unmatched_boundaries)}")
+print(f"Unmatched listing-data boroughs: {len(unmatched_counts)}")
+print(
+    f"Total listings after joining: "
+    f"{borough_map['listing_count'].sum():,.0f}"
+)
+
+if not unmatched_boundaries.empty:
+    display(unmatched_boundaries)
+
+if not unmatched_counts.empty:
+    display(unmatched_counts)
+
+# Preview the joined attributes.
+display(
+    borough_map[
+        ["name", "listing_count", "share_of_all_listings_pct"]
+    ].head()
+)
+```
+
+Darker shading indicates a larger number of listing records.
+The map uses British National Grid (EPSG:27700), allowing the scale
+bar to be drawn in metres.
+
+```{python}
+import matplotlib.pyplot as plt
+from mpl_toolkits.axes_grid1.anchored_artists import AnchoredSizeBar
+from matplotlib.patches import Rectangle
+import textwrap
+import matplotlib.patheffects as pe
+
+# Prepare the borough ranking for both the bar chart.
+borough_ranking = (
+    borough_map[
+        ["name", "listing_count", "share_of_all_listings_pct"]
+    ]
+    .sort_values(
+        ["listing_count", "name"],
+        ascending=[False, True]
+    )
+    .reset_index(drop=True)
+)
+
+# Use a projected coordinate system measured in metres.
+borough_map_plot = borough_map.to_crs(epsg=27700)
+
+# Verify that every borough has matching counts.
+assert borough_map["listing_count"].notna().all(), \
+    "Some boroughs have no matching listing counts."
+
+assert borough_map["listing_count"].sum() == len(df_clean), \
+    "The joined listing total does not match the cleaned dataset."
+
+
+# Create panels for the map  and bar chart.
+fig, (ax, ax_bar) = plt.subplots(
+    1, 2,
+    figsize=(18, 8),
+    gridspec_kw={"width_ratios": [2, 1]}
+)
+
+## Shade boroughs according to their total listing count.
+borough_map_plot.plot(
+    column="listing_count",
+    cmap="Blues",
+    edgecolor="#D0D0D0",
+    linewidth=0.4,
+    ax=ax,
+    legend=True,
+    legend_kwds={
+        "label": "Number of listing records",
+        "shrink": 0.65,
+        "pad": 0.02
+    }
+)
+
+# Preserve a clear outer boundary.
+borough_map_plot.dissolve().boundary.plot(
+    ax=ax,
+    color="#B8B8B8",
+    linewidth=1.0
+)
+
+# Add an unframed 10 km scale bar.
+scale_bar = AnchoredSizeBar(
+    ax.transData,
+    size=10000,
+    label="10 km",
+    loc="lower right",
+    bbox_to_anchor=(0.97, 0.01),
+    bbox_transform=ax.transAxes,
+    frameon=False,
+    size_vertical=150,
+    pad=0.4,
+    borderpad=0.8,
+    color="#333333"
+)
+
+ax.add_artist(scale_bar)
+
+# Select an interior label position for each borough.
+label_points = borough_map_plot.geometry.representative_point()
+
+# Add borough names, wrapping long names onto multiple lines.
+for borough_name, point in zip(
+    borough_map_plot["name"],
+    label_points
+):
+    ax.text(
+        point.x,
+        point.y,
+        textwrap.fill(
+            borough_name,
+            width=13,
+            break_long_words=False
+        ),
+        fontsize=7,
+        color="#333333",
+        ha="center",
+        va="center",
+        linespacing=1.0,
+        path_effects=[
+            pe.withStroke(
+                linewidth=1,
+                foreground="white"
+            )
+        ],
+        zorder=6
+    )
+
+# Indicate grid north in British National Grid.
+ax.annotate(
+    "",
+    xy=(0.94, 0.91),
+    xytext=(0.94, 0.81),
+    xycoords="axes fraction",
+    arrowprops=dict(
+        arrowstyle="-|>",
+        color="#333333",
+        linewidth=1.3
+    )
+)
+ax.text(
+    0.94, 0.93, "N",
+    transform=ax.transAxes,
+    ha="center",
+    va="bottom",
+    fontsize=10
+)
+
+## Horizontal bar chart
+bars = ax_bar.barh(
+    borough_ranking["name"],
+    borough_ranking["listing_count"],
+    color="#1E306A",
+    height=0.7
+)
+
+ax_bar.invert_yaxis()
+ax_bar.margins(y=0)
+
+ax_bar.bar_label(
+    bars,
+    labels=borough_ranking["listing_count"].map(
+        lambda value: f"{value:,.0f}"
+    ),
+    padding=4,
+    fontsize=8.5
+)
+
+ax_bar.set_xlim(
+    0,
+    borough_ranking["listing_count"].max() * 1.18
+)
+
+ax_bar.set_xlabel("Number of listing records")
+ax_bar.tick_params(axis="y", labelsize=8.5, length=0)
+ax_bar.xaxis.set_major_formatter("{x:,.0f}")
+
+ax_bar.set_axisbelow(True)
+ax_bar.grid(axis="x", color="#E5E5E5", linewidth=0.5)
+
+for side in ["top", "right", "left"]:
+    ax_bar.spines[side].set_visible(False)
+
+ax_bar.spines["bottom"].set_color("#B8B8B8")
+
+# Reduce map margins while preserving geographical proportions.
+xmin, ymin, xmax, ymax = borough_map_plot.total_bounds
+
+xpad = (xmax - xmin) * 0.01
+ypad = (ymax - ymin) * 0.01
+
+ax.set_xlim(xmin - xpad, xmax + xpad)
+ax.set_ylim(ymin - ypad, ymax + ypad)
+ax.set_aspect("equal", adjustable="box")
+
+ax.set_title("")
+ax.set_axis_off()
+
+## Format the map and its frame,title
+fig.suptitle(
+    "Airbnb listing distribution across London boroughs",
+    fontsize=20,
+    fontweight="normal",
+    x=0.5,
+    y=0.975
+)
+
+fig.subplots_adjust(
+    left=0.025,
+    right=0.975,
+    top=0.88,
+    bottom=0.09,
+    wspace=0.28
+)
+
+# Frame both panels, leaving the overall title outside.
+fig.add_artist(
+    Rectangle(
+        (0.012, 0.035),
+        0.976, 0.89,
+        transform=fig.transFigure,
+        fill=False,
+        edgecolor="#B8B8B8",
+        linewidth=0.8
+    )
+)
+# Save separately from the listing-location map.
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+figure_path = OUTPUT_DIR / "airbnb_borough_overview.png"
+
+fig.savefig(figure_path, dpi=300, bbox_inches="tight")
+fig.savefig(figure_path.with_suffix(".pdf"), bbox_inches="tight")
+
+borough_ranking.to_csv(
+    OUTPUT_DIR / "airbnb_borough_summary.csv",
+    index=False,
+    encoding="utf-8-sig"
+)
+
+plt.show()
+
+print(f"Boroughs displayed: {len(borough_ranking)}")
+print(f"Figure saved to: {figure_path}")
+```
+
+##### Interpretation
+According to the Airbnb listings records, westminster has the largest number, with 10,825 of the 91,954 records, accounting for 11.8% of the dataset. Together, Westminster, Tower Hamlets, Kensington and Chelsea, Camden and Hackney account for 38.9% of all records, while the ten highest-count boroughs account for 64.4%. By comparison, Sutton, Havering and Bexley contain 502, 513 and 597 records respectively. These results show that London’s Airbnb listings is concentrated in a relatively small number of boroughs.
+
+### 3.Constructing the 90-night dataset
+#### 3.1 Selecting high-availability listings
+Listings with more than 90 available nights in the following 365 days
+are selected using `availability_365 > 90`.
+
+```{python}
+# Select listings with more than 90 available nights.
+df_high_availability = df_clean.loc[
+    df_clean["availability_365"] > 90
+].copy()
+
+# Document the number and percentage retained.
+screening_summary = pd.DataFrame({
+    "stage": [
+        "All cleaned records",
+        "Availability greater than 90 nights"
+    ],
+    "listing_count": [
+        len(df_clean),
+        len(df_high_availability)
+    ]
+})
+
+screening_summary["pct_of_cleaned_dataset"] = (
+    screening_summary["listing_count"]
+    / len(df_clean) * 100
+).round(2)
+
+display(screening_summary)
+
+# Inspect room types before restricting the analysis to entire homes.
+display(
+    df_high_availability["room_type"]
+    .value_counts(dropna=False)
+    .rename_axis("room_type")
+    .reset_index(name="listing_count")
+)
+```
+
+#### 3.2 Selecting entire-home listings
+
+```{python}
+# Retain all entire-home listings as the comparison dataset.
+df_entire_homes = df_clean.loc[
+    df_clean["room_type"] == "Entire home/apt"
+].copy()
+
+# Select high-availability entire-home listings as review candidates.
+df_candidates = df_high_availability.loc[
+    df_high_availability["room_type"] == "Entire home/apt"
+].copy()
+
+# Summarise the comparison and candidate datasets.
+candidate_summary = pd.DataFrame({
+    "dataset": [
+        "All entire-home listings",
+        "High-availability entire-home candidates"
+    ],
+    "listing_count": [
+        len(df_entire_homes),
+        len(df_candidates)
+    ]
+})
+
+display(candidate_summary)
+
+# Calculate the candidate share among all entire-home listings.
+candidate_share = (
+    len(df_candidates) / len(df_entire_homes) * 100
+)
+
+print(
+    "High-availability share of all entire-home listings: "
+    f"{candidate_share:.2f}%"
+)
+
+# Confirm that permission information has been retained.
+display(
+    df_candidates["planning_permission_status"]
+    .value_counts(dropna=False)
+    .to_frame("listing_count")
+)
+```
+
+```{python}
+# Inspect minimum-stay requirements.
+minimum_stay_check = pd.Series({
+    "Missing minimum stay":
+        df_candidates["minimum_nights"].isna().sum(),
+
+    "Minimum stay of zero or fewer nights":
+        df_candidates["minimum_nights"].le(0).sum(),
+
+    "Minimum stay of 1–89 nights":
+        df_candidates["minimum_nights"].between(1, 89).sum(),
+
+    "Minimum stay of 90 nights or more":
+        df_candidates["minimum_nights"].ge(90).sum()
+
+}, name="listing_count").to_frame()
+
+display(minimum_stay_check)
+
+# Inspect all property types represented in the candidate dataset.
+property_type_check = (
+    df_candidates["property_type"]
+    .value_counts(dropna=False)
+    .rename_axis("property_type")
+    .reset_index(name="listing_count")
+)
+
+property_type_check["share_of_candidates_pct"] = (
+    property_type_check["listing_count"]
+    / len(df_candidates) * 100
+).round(2)
+
+display(property_type_check)
+```
+
+#### 3.4 Borough-level candidate proportions
+
+```{python}
+# Flag candidates with minimum-stay requirements of 90 nights or more.
+df_candidates["minimum_stay_ge90_flag"] = (
+    df_candidates["minimum_nights"] >= 90
+)
+
+# Count all entire-home listings in each borough.
+entire_home_counts = (
+    df_entire_homes
+    .groupby("neighbourhood_cleansed", dropna=False)
+    .size()
+    .reset_index(name="entire_home_count")
+)
+
+# Count candidates and minimum-stay review flags in each borough.
+candidate_counts = (
+    df_candidates
+    .groupby("neighbourhood_cleansed", dropna=False)
+    .agg(
+        candidate_count=("id", "size"),
+        minimum_stay_ge90_count=("minimum_stay_ge90_flag", "sum")
+    )
+    .reset_index()
+)
+
+# Combine the numerator and denominator.
+borough_90_summary = entire_home_counts.merge(
+    candidate_counts,
+    on="neighbourhood_cleansed",
+    how="left",
+    validate="one_to_one"
+)
+
+# Boroughs without candidates receive a count of zero.
+count_columns = ["candidate_count", "minimum_stay_ge90_count"]
+
+borough_90_summary[count_columns] = (
+    borough_90_summary[count_columns]
+    .fillna(0)
+    .astype("Int64")
+)
+
+# Calculate the candidate proportion within each borough.
+borough_90_summary["candidate_pct_of_entire_homes"] = (
+    borough_90_summary["candidate_count"]
+    / borough_90_summary["entire_home_count"] * 100
+).round(2)
+
+# Rank boroughs by the candidate proportion.
+borough_90_summary = (
+    borough_90_summary
+    .sort_values("candidate_pct_of_entire_homes", ascending=False)
+    .reset_index(drop=True)
+)
+
+# Check the aggregated totals.
+print(
+    "All entire-home listings:",
+    borough_90_summary["entire_home_count"].sum()
+)
+print(
+    "Candidate listings:",
+    borough_90_summary["candidate_count"].sum()
+)
+
+display(borough_90_summary.head(10))
+```
+
+#### 3.5 Drawing map
+
+```{python}
+# Join the candidate summary to the borough boundaries.
+borough_90_map = boroughs.merge(
+    borough_90_summary,
+    left_on="name",
+    right_on="neighbourhood_cleansed",
+    how="left",
+    validate="one_to_one"
+)
+
+# Verify matching and preservation of candidate records.
+assert borough_90_map["candidate_pct_of_entire_homes"].notna().all(), \
+    "Check borough-name matching and percentage denominators."
+
+assert borough_90_map["candidate_count"].sum() == len(df_candidates), \
+    "The joined candidate total does not match the candidate dataset."
+
+# Prepare projected geometries for mapping.
+borough_90_map = borough_90_map.to_crs(epsg=27700)
+
+print(f"Matched boroughs: {len(borough_90_map)}")
+print(
+    f"Candidate records after joining: "
+    f"{borough_90_map['candidate_count'].sum():,}"
+)
+```
+
+```{python}
+import matplotlib.pyplot as plt
+from matplotlib.ticker import PercentFormatter
+from mpl_toolkits.axes_grid1.anchored_artists import AnchoredSizeBar
+from matplotlib.patches import Rectangle
+import textwrap
+import matplotlib.patheffects as pe
+
+# Verify the candidate-proportion data.
+assert borough_90_map["candidate_pct_of_entire_homes"].notna().all(), \
+    "Some boroughs have missing candidate proportions."
+
+assert borough_90_map["candidate_pct_of_entire_homes"].between(0, 100).all(), \
+    "Candidate proportions must be between 0 and 100."
+
+assert borough_90_map["candidate_count"].sum() == len(df_candidates), \
+    "The joined candidate total does not match the candidate dataset."
+
+assert borough_90_map["entire_home_count"].sum() == len(df_entire_homes), \
+    "The joined denominator does not match all entire-home listings."
+
+# Use a projected coordinate system measured in metres.
+borough_90_plot = borough_90_map.to_crs(epsg=27700)
+
+# Rank boroughs by candidate proportion.
+borough_90_ranking = (
+    borough_90_plot[
+        [
+            "name",
+            "entire_home_count",
+            "candidate_count",
+            "minimum_stay_ge90_count",
+            "candidate_pct_of_entire_homes"
+        ]
+    ]
+    .sort_values(
+        ["candidate_pct_of_entire_homes", "name"],
+        ascending=[False, True]
+    )
+    .reset_index(drop=True)
+)
+
+# Calculate the London-wide proportion using aggregated counts.
+london_share = (
+    borough_90_plot["candidate_count"].sum()
+    / borough_90_plot["entire_home_count"].sum()
+    * 100
+)
+
+# Create panels for the map and bar chart.
+fig, (ax, ax_bar) = plt.subplots(
+    1, 2,
+    figsize=(18, 8),
+    gridspec_kw={"width_ratios": [2, 1]}
+)
+
+# Shade boroughs according to the candidate proportion.
+borough_90_plot.plot(
+    column="candidate_pct_of_entire_homes",
+    cmap="Blues",
+    vmin=0,
+    vmax=100,
+    edgecolor="#D0D0D0",
+    linewidth=0.4,
+    ax=ax,
+    legend=True,
+    legend_kwds={
+        "label": "High-availability share (%)",
+        "format": PercentFormatter(xmax=100, decimals=0),
+        "shrink": 0.65,
+        "pad": 0.02
+    }
+)
+
+# Preserve a clear outer boundary.
+borough_90_plot.dissolve().boundary.plot(
+    ax=ax,
+    color="#B8B8B8",
+    linewidth=1.0
+)
+
+# Add an unframed 10 km scale bar.
+scale_bar = AnchoredSizeBar(
+    ax.transData,
+    size=10000,
+    label="10 km",
+    loc="lower right",
+    bbox_to_anchor=(0.97, 0.01),
+    bbox_transform=ax.transAxes,
+    frameon=False,
+    size_vertical=150,
+    pad=0.4,
+    borderpad=0.8,
+    color="#333333"
+)
+
+ax.add_artist(scale_bar)
+
+# Select an interior label position for each borough.
+label_points = borough_90_plot.geometry.representative_point()
+
+# Add borough names, wrapping long names onto multiple lines.
+for borough_name, point in zip(
+    borough_90_plot["name"],
+    label_points
+):
+    ax.text(
+        point.x,
+        point.y,
+        textwrap.fill(
+            borough_name,
+            width=13,
+            break_long_words=False
+        ),
+        fontsize=7,
+        color="#333333",
+        ha="center",
+        va="center",
+        linespacing=1.0,
+        path_effects=[
+            pe.withStroke(
+                linewidth=1,
+                foreground="white"
+            )
+        ],
+        zorder=6
+    )
+
+# Indicate grid north in British National Grid.
+ax.annotate(
+    "",
+    xy=(0.94, 0.91),
+    xytext=(0.94, 0.81),
+    xycoords="axes fraction",
+    arrowprops=dict(
+        arrowstyle="-|>",
+        color="#333333",
+        linewidth=1.3
+    )
+)
+
+ax.text(
+    0.94, 0.93, "N",
+    transform=ax.transAxes,
+    ha="center",
+    va="bottom",
+    fontsize=10
+)
+
+# Draw the horizontal bar chart using candidate proportions.
+bars = ax_bar.barh(
+    borough_90_ranking["name"],
+    borough_90_ranking["candidate_pct_of_entire_homes"],
+    color="#1E306A",
+    height=0.7
+)
+
+ax_bar.invert_yaxis()
+ax_bar.margins(y=0)
+
+ax_bar.bar_label(
+    bars,
+    labels=borough_90_ranking["candidate_pct_of_entire_homes"].map(
+        lambda value: f"{value:.2f}%"
+    ),
+    padding=4,
+    fontsize=8.5
+)
+
+ax_bar.set_xlim(0, 100)
+ax_bar.set_xlabel("Share of entire-home listings")
+ax_bar.tick_params(axis="y", labelsize=8.5, length=0)
+
+ax_bar.xaxis.set_major_formatter(
+    PercentFormatter(xmax=100, decimals=0)
+)
+
+# Add the London-wide reference proportion.
+ax_bar.axvline(
+    london_share,
+    color="#777777",
+    linestyle="--",
+    linewidth=1,
+    label=f"London overall: {london_share:.2f}%"
+)
+
+ax_bar.legend(
+    loc="lower right",
+    frameon=False,
+    fontsize=8
+)
+
+ax_bar.set_axisbelow(True)
+ax_bar.grid(axis="x", color="#E5E5E5", linewidth=0.5)
+
+for side in ["top", "right", "left"]:
+    ax_bar.spines[side].set_visible(False)
+
+ax_bar.spines["bottom"].set_color("#B8B8B8")
+
+# Reduce map margins while preserving geographical proportions.
+xmin, ymin, xmax, ymax = borough_90_plot.total_bounds
+
+xpad = (xmax - xmin) * 0.01
+ypad = (ymax - ymin) * 0.01
+
+ax.set_xlim(xmin - xpad, xmax + xpad)
+ax.set_ylim(ymin - ypad, ymax + ypad)
+ax.set_aspect("equal", adjustable="box")
+
+ax.set_title("")
+ax.set_axis_off()
+
+# Format the overall title and panel spacing.
+fig.suptitle(
+    "Share of entire-home listings with more than 90 available nights",
+    fontsize=20,
+    fontweight="normal",
+    x=0.5,
+    y=0.975
+)
+
+fig.subplots_adjust(
+    left=0.025,
+    right=0.975,
+    top=0.88,
+    bottom=0.09,
+    wspace=0.28
+)
+
+# Frame both panels, leaving the overall title outside.
+fig.add_artist(
+    Rectangle(
+        (0.012, 0.035),
+        0.976, 0.89,
+        transform=fig.transFigure,
+        fill=False,
+        edgecolor="#B8B8B8",
+        linewidth=0.8
+    )
+)
+
+# Export the proportion figure and its underlying summary.
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+figure_path = OUTPUT_DIR / "airbnb_90night_candidate_share.png"
+
+fig.savefig(figure_path, dpi=300, bbox_inches="tight")
+fig.savefig(figure_path.with_suffix(".pdf"), bbox_inches="tight")
+
+borough_90_ranking.to_csv(
+    OUTPUT_DIR / "airbnb_90night_borough_summary.csv",
+    index=False,
+    encoding="utf-8-sig"
+)
+
+plt.show()
+
+print(f"Boroughs displayed: {len(borough_90_ranking)}")
+print(f"London-wide candidate proportion: {london_share:.2f}%")
+print(f"Figure saved to: {figure_path}")
+```
+
+#### 3.6 Interpretation
+The screening identified 33,717 high-availability candidates among
+61,074 entire-home listings, representing 55.21% of the entire-home
+dataset. Bexley had the highest candidate proportion at 76.39%, followed
+by Havering at 75.84% and the City of London at 74.39%.
+This ranking differs from the ranking based on overall listing counts.
+Bexley and Havering had high candidate proportions but contained only
+220 and 204 candidate records respectively. The results therefore
+distinguish the prevalence of high availability within each borough
+from the overall volume of listing records.
+
+### Export code
+
+```{python}
+# Export the denominator and candidate datasets.
+datasets_to_export = {
+    "q1_all_entire_home_listings.csv": df_entire_homes,
+    "q1_review_candidates.csv": df_candidates
+}
+
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+for filename, data in datasets_to_export.items():
+    output_path = OUTPUT_DIR / filename
+
+    data.to_csv(
+        output_path,
+        index=False,
+        encoding="utf-8-sig",
+        date_format="%Y-%m-%d"
+    )
+
+    print(f"Saved {filename}: {len(data):,} records")
+```
+
+## Reference
+Camden Council. (n.d.). *Short term lettings and planning permission*.
+[Available online](https://www.camden.gov.uk/short-term-lettings-planning-permission)
+(Accessed: 7 December 2026).
+
