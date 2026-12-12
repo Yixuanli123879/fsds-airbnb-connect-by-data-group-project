@@ -1,0 +1,139 @@
+---
+title: "Q4 - The Opposition's Airbnb Proposal: Pros and Cons"
+subtitle: "For the Mayor, residents and the city"
+format:
+  pdf:
+    number-sections: true
+    colorlinks: true
+  html:
+    embed-resources: true
+link-citations: true
+references:
+  - id: airbnbdata
+    type: dataset
+    author: [{literal: "Inside Airbnb"}]
+    title: "London listings data, 17 September 2026"
+    issued: {date-parts: [[2026]]}
+    URL: "https://insideairbnb.com/"
+  - id: mayorcall
+    type: webpage
+    author: [{literal: "Mayor of London"}]
+    title: "Mayor demands licensing scheme to prevent short-term lets damaging housing supply"
+    URL: "https://www.london.gov.uk/mayor-demands-licencing-scheme-prevent-short-term-lets-damaging-housing-supply"
+  - id: counciltax
+    type: webpage
+    author: [{literal: "Ministry of Housing, Communities and Local Government"}]
+    title: "Paying the right level of Council Tax: a plain English guide"
+    issued: {date-parts: [[2025]]}
+    URL: "https://www.gov.uk/government/publications/paying-the-right-level-of-council-tax-a-plain-english-guide-to-council-tax/paying-the-right-level-of-council-tax-a-plain-english-guide-to-council-tax"
+  - id: register
+    type: webpage
+    author: [{literal: "GOV.UK"}]
+    title: "Letting out a self-catering holiday home in England: rules and regulations"
+    issued: {date-parts: [[2026]]}
+    URL: "https://gov.uk/guidance/letting-out-a-self-catering-holiday-home-in-england-rules-and-regulations"
+  - id: registerdata
+    type: webpage
+    author: [{literal: "LandlordZONE"}]
+    title: "Short-lets register in England to launch next March"
+    issued: {date-parts: [[2026]]}
+    URL: "https://www.landlordzone.co.uk/news/short-lets-register-to-launch-next-march"
+  - id: rents
+    type: manuscript
+    author: [{family: "Chaudhary", given: "Amit"}]
+    title: "Effects of Airbnb on the housing market: evidence from London"
+    genre: "Working paper"
+    URL: "https://www.amit-chaudhary.com/media/airbnb.pdf"
+  - id: rbkc
+    type: webpage
+    author: [{literal: "Royal Borough of Kensington and Chelsea"}]
+    title: "Council Tax band values and charges, 2026 to 2027"
+    issued: {date-parts: [[2026]]}
+    URL: "https://www.rbkc.gov.uk/council-tax/band-values-and-charges"
+  - id: rates
+    type: webpage
+    author: [{literal: "GOV.UK"}]
+    title: "Business rates: self-catering and holiday let accommodation"
+    URL: "https://gov.uk/introduction-to-business-rates/self-catering-and-holiday-let-accommodation"
+---
+
+The opposition proposes that professional landlords register their properties and pay higher Council Tax. In this analysis, a "professional landlord" is a host account with **two or more entire-home listings**. This is our own working definition, not a legal one.
+
+## Summary table
+
+| Who | Pros | Cons |
+|:----------------|:---------------------------|:---------------------------|
+| **Mayor** | **P1.** Shows action on housing | **C1.** Cannot raise the tax alone |
+| **Mayor** | **P2.** Fits what City Hall has asked for before | **C2.** A national register is already coming |
+| **Residents** | **P3.** Some homes may return to long-term renting | **C3.** Rents may not fall much |
+| **Residents** | **P4.** Problem lets become easier to trace | **C4.** Tenants could end up paying |
+| **City** | **P5.** Action can focus on a few areas | **C5.** Hosts may find ways around it |
+| **City** | **P6.** Could raise some money | **C6.** Visitors may have less choice |
+
+: Likely pros and cons of the proposal
+
+## For the Mayor
+
+### Pros
+
+**P1. Shows action on housing.** The issue is large enough to justify a response. There are 5,161 host accounts with two or more entire homes. Together they list 32,180 entire homes, which is 52.7% of all entire-home listings in London [@airbnbdata].
+
+**P2. Fits what City Hall has asked for before.** The Mayor of London has already called for a licensing scheme to stop short-term lets reducing the housing supply [@mayorcall]. Supporting registration would be consistent with that position.
+
+### Cons
+
+**C1. Cannot raise the tax alone.** London boroughs bill and collect Council Tax, while the Mayor adds a share to it [@counciltax]. Councils can already charge up to double on second homes [@counciltax]. A new, separate charge for professional landlords would, in our view, need a change in national law. If the Mayor promises it and cannot deliver it, trust may suffer.
+
+**C2. A national register is already coming.** England's national register for short-term lets is expected to begin in March 2027 [@register]. A second London register could repeat the same work.
+
+## For residents
+
+### Pros
+
+**P3. Some homes may return to long-term renting.** Higher costs may lead some hosts to stop short-term letting. @fig-threshold shows how many listings are covered under different definitions. Even with a stricter rule of three or more homes, 27,388 entire-home listings are still covered [@airbnbdata].
+
+![Listings covered under different host definitions. Source: Inside Airbnb [@airbnbdata].](threshold_comparison.png){#fig-threshold}
+
+**P4. Problem lets become easier to trace.** A register gives each let a registration number, and councils can use the data to check for rule breaking [@registerdata]. This could help residents affected by noise or heavy guest turnover. Much of this benefit should come from the national register anyway.
+
+### Cons
+
+**C3. Rents may not fall much.** One London working paper found that 10% more Airbnb activity was linked to rents about 0.1% higher [@rents]. This suggests that cutting some listings may bring only limited relief. Also, a listing that closes does not always become a long-term rental.
+
+**C4. Tenants could end up paying.** Council Tax is normally paid by the person living in the home [@counciltax]. A poorly written rule could therefore fall on ordinary tenants. The higher charge should apply to owners of short-term lets only.
+
+## For the city
+
+### Pros
+
+**P5. Action can focus on a few areas.** The affected listings are not spread evenly. The top ten local authorities hold 72.6% of them. Westminster, Kensington and Chelsea, and Camden alone hold 41.7% [@airbnbdata]. @fig-count shows where the numbers are highest.
+
+![Top 10 areas by number of affected entire-home listings (2+ definition). Source: Inside Airbnb [@airbnbdata].](borough_count.png){#fig-count}
+
+@fig-share shows where affected listings make up the largest share of local entire-home listings. The City of London has the highest share (82.6%), but only 442 listings. The share is of Airbnb listings, not of all homes.
+
+![Top 10 areas by local share of entire-home listings (2+ definition). Source: Inside Airbnb [@airbnbdata].](borough_share.png){#fig-share}
+
+**P6. Could raise some money.** Suppose each home paid an extra £1,600 a year. This is close to one year's Band D bill in Kensington and Chelsea (£1,643) [@rbkc]. The most this could raise is:
+
+- about £14 million from the 8,771 listings with more than 90 estimated nights
+- about £51 million from all 32,180 listings
+
+These are upper limits, not forecasts. They assume every listing is a separate home that must pay, and that no host changes behaviour. Some may already pay the second-home charge, so the new money could be much lower.
+
+### Cons
+
+**C5. Hosts may find ways around it.** A host could split homes across several accounts so that each account has only one. Some could also move to business rates instead of Council Tax. This applies to homes available for at least 140 nights and actually let for at least 70 nights in a year [@rates].
+
+**C6. Visitors may have less choice.** Fewer short-term lets could mean fewer places to stay and less spending at local businesses. This is a reasonable risk, but our data does not measure it.
+
+## Limits of the evidence
+
+- A listing is not always a separate property, and a host is not always a landlord.
+- The number of nights is estimated, so it does not prove that any host broke the 90-night limit.
+- The data shows which listings *could* be affected, not which ones legally would be.
+
+## References
+
+::: {#refs}
+:::
