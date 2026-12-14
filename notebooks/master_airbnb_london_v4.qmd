@@ -1,0 +1,735 @@
+---
+date: last-modified
+bibliography: references.bib
+csl: harvard-cite-them-right.csl
+title: Connected by Data's Group Project
+execute:
+  echo: false
+  freeze: true
+  output: false
+format:
+  html:
+    code-copy: true
+    code-link: true
+    toc: true
+    toc-title: On this page
+    toc-depth: 2
+    toc_float:
+      collapsed: false
+      smooth_scroll: true
+  pdf:
+    include-in-header:
+      text: |
+        \addtokomafont{disposition}{\rmfamily}
+    mainfont: Spectral
+    sansfont: "Roboto Flex"
+    monofont: "Liberation Mono"
+    papersize: a4
+    geometry:
+      - top=25mm
+      - left=40mm
+      - right=30mm
+      - bottom=25mm
+      - heightrounded
+    toc: false
+    number-sections: false
+    colorlinks: true
+    highlight-style: github
+jupyter:
+  jupytext:
+    text_representation:
+      extension: .qmd
+      format_name: quarto
+      format_version: '1.0'
+      jupytext_version: 1.15.2
+  kernelspec:
+    display_name: Python 3 (ipykernel)
+    language: python
+    name: python3
+---
+
+## Declaration of Authorship {.unnumbered .unlisted}
+
+We, Connected By Data, pledge our honour that the work presented in this assessment is our own. Where information has been derived from other sources, we confirm that this has been indicated in the work. Where a Large Language Model such as ChatGPT has been used we confirm that we have made its contribution to the final submission clear.
+
+Date: 15.12.2026
+
+Student Numbers:
+
+## Introduction
+
+Short-term letting divides opinion in London. It lets residents earn extra income and gives visitors somewhere to stay, but it can also draw homes away from long-term renting, raise concerns among neighbours and prove difficult to police. The opposition argues that Airbnb is "out of control" and proposes that professional landlords register their properties and pay higher Council Tax.
+
+This report tests that argument through five questions. How much letting appears to be out of control? How many professional landlords are there? How many listings would the proposal affect? What are its likely advantages and drawbacks for the Mayor, residents and the city? Finally, is there a better targeted and more optimistic alternative?
+
+## Data and assumptions
+
+Questions 1 to 5 use an Inside Airbnb snapshot of London listings dated 17 September 2026 [@insideairbnb2026]. Each record is an advertisement, identified by a listing ID and linked to a host account through a host ID.
+
+Questions 1 to 5 rest on three working assumptions.
+
+| Assumption | Meaning |
+|------------------------------------|------------------------------------|
+| Occupancy | Estimated occupancy over the last 365 days is treated as the number of nights actually occupied. |
+| Planning permission | Superhosts with more than 90 occupied days are assumed to hold a planning permit. |
+| Professional landlord | A host with minimum three listings, counting entire homes and private rooms together. |
+
+
+## How to run
+
+Keep these files in place, then use **Kernel → Restart & Run All**:
+
+- `20260917-London-listings.csv` (Questions 1 to 5)
+- `london_boroughs.gpkg` (maps)
+
+Required packages: pandas, numpy, matplotlib, seaborn and geopandas.
+
+```{python}
+from pathlib import Path
+
+import geopandas as gpd
+import pandas as pd
+import matplotlib.pyplot as plt
+from IPython.display import Markdown, display
+
+# Assumption parameters
+OCCUPANCY_LIMIT = 90      # "out of control" means occupancy above this many days
+LANDLORD_LIMIT = 2        # professional landlord means more listings than this
+LANDLORD_ROOM_TYPES = ["Entire home/apt", "Private room"]
+
+OUTPUT_DIR = Path("outputs")
+OUTPUT_DIR.mkdir(exist_ok=True)
+
+DATA_FILE = "20260917-London-listings.csv"
+BOUNDARY_FILE = "london_boroughs.gpkg"
+```
+
+```{python}
+COLUMNS = [
+    "id",
+    "host_id",
+    "host_is_superhost",
+    "room_type",
+    "neighbourhood_cleansed",
+    "estimated_occupancy_l365d",
+]
+
+listings = pd.read_csv(
+    DATA_FILE,
+    usecols=COLUMNS,
+    dtype={"id": "string", "host_id": "string",
+           "host_is_superhost": "string", "room_type": "string"},
+    low_memory=False,
+)
+
+print(f"Rows: {len(listings):,}")
+listings.head()
+```
+
+### Data checks
+
+Before counting, the code confirms that listing IDs are unique, host IDs are present and occupancy lies between 0 and 365 days. A missing Superhost value is treated as not a Superhost, because a permit is assumed only for confirmed Superhosts.
+
+```{python}
+#| output: true
+display(listings.isna().sum().to_frame("missing_values"))
+
+# Stop rather than silently count bad records.
+assert listings["id"].notna().all(), "Missing listing IDs"
+assert listings["id"].is_unique, "Duplicate listing IDs"
+assert listings["host_id"].notna().all(), "Missing host IDs"
+assert listings["estimated_occupancy_l365d"].notna().all(), "Missing occupancy values"
+assert listings["estimated_occupancy_l365d"].between(0, 365).all(), "Occupancy outside 0-365"
+
+superhost_text = listings["host_is_superhost"].str.strip().str.lower()
+unexpected = set(superhost_text.dropna()) - {"t", "f"}
+assert not unexpected, f"Unexpected Superhost values: {unexpected}"
+
+listings["is_superhost"] = superhost_text.eq("t").fillna(False).astype(bool)
+
+print(f"Unique listings: {listings['id'].nunique():,}")
+print(f"Unique hosts: {listings['host_id'].nunique():,}")
+print(f"Listings with unknown Superhost status: {superhost_text.isna().sum():,}")
+```
+
+## Question 1. Is Airbnb "out of control" in London?
+
+London requires planning permission to short-let a home for more than 90 nights in a calendar year [@camden_nd]. The first step selects every listing occupied for more than 90 days (**df1**). The second removes Superhosts, who are assumed to hold a permit. The remaining listings (**df2**) are classed as out of control. All room types are included, as the assumptions specify.
+
+The maps show both the number of these listings in each borough and their share of the borough's listings. The two measures answer different questions: where the largest volume lies, and where the problem is most common relative to local Airbnb activity.
+
+```{python}
+# df1: control by the 90-night rule; df2: control by planning permit
+df1 = listings[listings["estimated_occupancy_l365d"] > OCCUPANCY_LIMIT].copy()
+df2 = df1[~df1["is_superhost"]].copy()
+assert int(df1["is_superhost"].sum()) + len(df2) == len(df1)
+
+borough_q1 = (
+    listings.groupby("neighbourhood_cleansed").size().to_frame("all_listings")
+    .join(df2.groupby("neighbourhood_cleansed").size().rename("out_of_control"))
+    .fillna({"out_of_control": 0})
+    .astype({"out_of_control": int})
+)
+borough_q1["share_of_borough_pct"] = (
+    100 * borough_q1["out_of_control"] / borough_q1["all_listings"]
+).round(1)
+top10_q1 = borough_q1.sort_values("out_of_control", ascending=False).head(10)
+```
+
+```{python}
+#| output: true
+boroughs = gpd.read_file(BOUNDARY_FILE).to_crs(epsg=27700)
+missing = set(listings["neighbourhood_cleansed"]) - set(boroughs["name"])
+assert not missing, f"Boroughs without a boundary: {missing}"
+
+def borough_maps(table, panels, filename):
+    # Draw borough maps with the five highest values listed below
+    shapes = boroughs.merge(
+        table, left_on="name", right_index=True,
+        how="left", validate="one_to_one"
+    ).fillna({c: 0 for c, _ in panels})
+
+    # Changed (1, len(panels)) to (len(panels), 1) and adjusted figsize
+    fig, axes = plt.subplots(len(panels), 1, figsize=(10, 9 * len(panels)))
+
+    # Ensure axes is always iterable even if len(panels) == 1
+    if len(panels) == 1:
+        axes = [axes]
+
+    for ax, (column, title) in zip(axes, panels):
+
+        shapes.plot(
+            column=column,
+            cmap="Blues",
+            edgecolor="#999999",
+            linewidth=0.5,
+            legend=True,
+            legend_kwds={"shrink": 0.65},
+            ax=ax
+        )
+
+        # Identify the five highest-ranked boroughs
+        top5 = shapes.nlargest(5, column)
+
+        ax.set_title(title, fontsize=13, fontweight="bold")
+        ax.set_axis_off()
+
+        # Display rankings below the map to avoid overlapping labels
+        ax.text(
+            0.05, -0.05, "Top 5 boroughs",
+            transform=ax.transAxes,
+            fontsize=11, fontweight="bold",
+            color="#174A7E"
+        )
+
+        for i, (_, row) in enumerate(top5.iterrows()):
+            value = (
+                f"{row[column]:.1f}%"
+                if "share" in column
+                else f"{row[column]:,.0f}"
+            )
+
+            ax.text(
+                0.05, -0.13 - i * 0.07,
+                f"{i+1}.  {row['name']}",
+                transform=ax.transAxes,
+                fontsize=10
+            )
+
+            ax.text(
+                0.90, -0.13 - i * 0.07,
+                value,
+                transform=ax.transAxes,
+                fontsize=10,
+                fontweight="bold",
+                ha="right"
+            )
+
+    # Replaced wspace with hspace so the Top 5 list doesn't overlap the next map
+    plt.subplots_adjust(bottom=0.15, hspace=0.55)
+    plt.savefig(OUTPUT_DIR / filename, dpi=300, bbox_inches="tight")
+    plt.show()
+
+borough_maps(borough_q1, [("out_of_control", "Out-of-control listings (number)"),
+                          ("share_of_borough_pct", "Out-of-control share of borough listings (%)")],
+             "q1_maps.png")
+
+```
+
+```{python}
+#| output: true
+display(Markdown(f"""
+### Answer to Question 1
+
+**{len(df2):,} listings are out of control**: they were occupied for more than 90 days and their host is not a Superhost.
+This is **{len(df2) / len(listings):.1%}** of all {len(listings):,} listings, and **{len(df2) / len(df1):.1%}** of the {len(df1):,} listings above 90 days.
+**{top10_q1.index[0]}** has the most, with {top10_q1['out_of_control'].iloc[0]:,}.
+"""))
+```
+
+```{python}
+#| output: true
+display(Markdown(f"""
+Of the listings above 90 days, {df1['is_superhost'].sum():,} belong to Superhosts and are treated as permitted. Entire homes make up {(df2['room_type'] == 'Entire home/apt').mean():.1%} of the out-of-control group and private rooms {(df2['room_type'] == 'Private room').mean():.1%}. This matters because the 90-night rule is concerned with the short-letting of homes, so the private-room figures should be interpreted with caution.
+
+On the first map, the largest numbers are in {top10_q1.index[0]}, {top10_q1.index[1]} and {top10_q1.index[2]}. On the second, {borough_q1['share_of_borough_pct'].idxmax()} has the highest local share, at {borough_q1['share_of_borough_pct'].max():.1f}%. Enforcement based only on totals could therefore miss places where the problem is common relative to the size of the local market.
+
+Overall, the evidence points to a substantial minority of listings that warrant checking, not to a market in which most listings breach the limit.
+"""))
+```
+
+## Question 2. How many professional landlords are there?
+
+Earlier London research distinguished hosts with one or two listings from those with three or more [@cromarty2024, p. 25]. We use three as a working threshold for professional hosting. Counting entire homes and private rooms together across London captures hosts who offer both, even across boroughs.
+
+```{python}
+#| output: true
+eligible = listings[listings["room_type"].isin(LANDLORD_ROOM_TYPES)]
+listings_per_host = eligible.groupby("host_id")["id"].count().rename("listing_count")
+professional = listings_per_host[listings_per_host > LANDLORD_LIMIT]
+professional_ids = professional.index
+
+pro_listings = eligible[eligible["host_id"].isin(professional_ids)]
+borough_q2 = pd.DataFrame({
+    "landlords": pro_listings.groupby("neighbourhood_cleansed")["host_id"].nunique(),
+    "share_managed_pct": 100 * pro_listings.groupby("neighbourhood_cleansed").size()
+                         / eligible.groupby("neighbourhood_cleansed").size(),
+}).fillna(0)
+
+# Count each account once citywide, even if active in multiple boroughs.
+host_share = len(professional) / len(listings_per_host)
+listing_share = len(pro_listings) / len(eligible)
+assert len(pro_listings) == professional.sum()
+assert pro_listings.host_id.nunique() == len(professional)
+
+def plot_q2():
+    import matplotlib.ticker as mt
+    from matplotlib.colors import Normalize
+    shapes = boroughs.merge(borough_q2, left_on="name", right_index=True,
+                            how="left", validate="one_to_one")
+    assert shapes["landlords"].notna().all()
+    fig = plt.figure(figsize=(10, 7.8), facecolor="white")
+    navy = "#103452"
+    fig.text(.02,.955,"Professional hosting across London",size=19,weight="bold",color=navy)
+    for x, number, label in [
+        (.02, f"{len(professional):,}", "Professional host accounts"),
+        (.37, f"{host_share:.1%}", "Share of eligible hosts"),
+        (.68, f"{listing_share:.1%}", "Share of eligible listings managed")]:
+        fig.text(x,.871,number,fontsize=28,color="#075892",weight="bold")
+        fig.text(x,.836,label,fontsize=12,color=navy)
+    for x,col,title in [(.02,"landlords","Active professional hosts"),
+                        (.53,"share_managed_pct","Share of listings they manage")]:
+        pct = col == "share_managed_pct"
+        fig.text(x,.766,title,size=15,color=navy,weight="bold")
+        ax = fig.add_axes([x,.365,.45,.386])
+        scale = Normalize(0,shapes[col].max())
+        shapes.plot(column=col,cmap="Blues",norm=scale,ax=ax,
+                    edgecolor="#728da3",linewidth=.55)
+        ax.set_axis_off()
+        bar = fig.colorbar(plt.cm.ScalarMappable(norm=scale,cmap="Blues"),
+                cax=fig.add_axes([x+.018,.338,.414,.014]),orientation="horizontal")
+        bar.outline.set_visible(False)
+        bar.locator = mt.MaxNLocator(5)
+        bar.formatter = mt.StrMethodFormatter("{x:.0f}%" if pct else "{x:,.0f}")
+        bar.update_ticks()
+        bar.ax.tick_params(labelsize=10,length=2)
+        fig.text(x,.254,"Top 5 boroughs",size=12,weight="bold",color="#075892")
+        for j,(_,row) in enumerate(shapes.nlargest(5,col).iterrows()):
+            y=.211-.040*j
+            val=f"{row[col]:.1f}%" if pct else f"{row[col]:,.0f}"
+            fig.text(x,y,str(j+1)+".  "+row["name"],size=12,color=navy)
+            fig.text(x+.442,y,val,size=12,ha="right",color=navy,weight="bold")
+    fig.savefig(OUTPUT_DIR / "q2_maps.png",dpi=240,bbox_inches="tight")
+    plt.show()
+    plt.close(fig)
+
+plot_q2()
+```
+
+```{python}
+#| output: true
+display(Markdown(f"""
+**{len(professional):,} of {len(listings_per_host):,} eligible host accounts manage {listing_share:.1%} of listings.** Checking these portfolios first would let councils review more listings while contacting fewer hosts.
+"""))
+```
+
+```{python}
+#| output: true
+display(Markdown(f"""
+{borough_q2['landlords'].idxmax()} has the most qualifying accounts ({borough_q2['landlords'].max():,.0f}). The highest local share of eligible listings they manage is in the {borough_q2['share_managed_pct'].idxmax()} ({borough_q2['share_managed_pct'].max():.1f}%). Accounts can appear in several boroughs, so local counts cannot be added.
+
+The threshold can include residents renting several rooms and miss owners using multiple accounts. Councils should verify ownership and property use before applying any charge.
+"""))
+```
+
+## Question 3. How many listings will be affected?
+
+### Professional landlord assumption
+
+Hosts managing at least three listings under the same host ID, counting entire homes and private rooms together, are classified as potential professional landlords. This threshold is informed by London evidence associating portfolios of more than two listings with commercial activity [@cosh2020shortterm, p. 17], as cited in the UK registration consultation [@dcms2023consultation], and is consistent with the approach adopted by Milone, Gunter and Zekan [@milone2023pricing]. Wachsmuth et al. [@wachsmuth2018highcost] use separate thresholds for entire homes and private rooms, with a higher threshold for the latter to reduce the misclassification of home-sharers. Our combined definition adapts these approaches and serves as a proxy for commercial activity rather than verified ownership or professional status.
+
+The proposal would require professional landlords to register their properties and pay higher Council Tax. Every listing belonging to a landlord identified in Question 2 is counted as affected, including any hotel or shared rooms held by the same account. Borough-level results are presented in the table below.
+```{python}
+#| output: true
+# Identify all listings managed by the Q2 qualifying accounts.
+affected = listings[listings["host_id"].isin(professional_ids)].copy()
+
+q3_room_types = affected["room_type"].value_counts().to_frame("affected_listings")
+q3_room_types["share_of_affected_pct"] = (
+    100 * q3_room_types["affected_listings"] / len(affected)
+).round(1)
+
+# Check consistency with Q2 and the room-type breakdown.
+assert affected["room_type"].isin(LANDLORD_ROOM_TYPES).sum() == professional.sum()
+assert affected["host_id"].nunique() == len(professional)
+assert q3_room_types["affected_listings"].sum() == len(affected)
+
+print(f"Potentially affected listings: {len(affected):,}")
+q3_room_types
+```
+
+```{python}
+#| output: true
+# Compare listing counts and local shares across London authorities.
+borough_q3 = (
+    listings.groupby("neighbourhood_cleansed").size().to_frame("all_listings")
+    .join(affected.groupby("neighbourhood_cleansed").size().rename("affected_listings"))
+    .fillna({"affected_listings": 0})
+    .astype({"affected_listings": int})
+)
+borough_q3["share_of_borough_pct"] = (
+    100 * borough_q3["affected_listings"] / borough_q3["all_listings"]
+).round(1)
+
+# Check that local counts agree with the London-wide totals.
+assert borough_q3["affected_listings"].sum() == len(affected)
+assert borough_q3["all_listings"].sum() == len(listings)
+assert (borough_q3["affected_listings"] <= borough_q3["all_listings"]).all()
+
+top10_q3 = borough_q3.sort_values("affected_listings", ascending=False).head(10)
+```
+
+```{python}
+#| output: true
+# Summarise the London-wide policy exposure and threshold sensitivity.
+from IPython.display import Markdown, display
+q3_host_share = len(professional) / listings["host_id"].nunique()
+q3_entire_count = (affected["room_type"] == "Entire home/apt").sum()
+q3_all_entire = (listings["room_type"] == "Entire home/apt").sum()
+q3_private_count = (affected["room_type"] == "Private room").sum()
+q3_broad_count = listings["host_id"].isin(listings_per_host[listings_per_host >= 2].index).sum()
+
+display(Markdown(f"""
+**The proposal could cover {len(affected):,} Airbnb listings — {len(affected) / len(listings):.1%} of London's market.** These are managed by {len(professional):,} host accounts ({q3_host_share:.1%} of all accounts). This suggests that targeted registration could reach a substantial share of the market without applying the same requirements to every host. Lowering the threshold to two qualifying listings would increase estimated coverage to {q3_broad_count:,} ({q3_broad_count / len(listings):.1%}), so the choice of threshold matters.
+
+Housing supply is particularly relevant to the {q3_entire_count:,} affected entire-home listings, representing {q3_entire_count / q3_all_entire:.1%} of London's entire-home listings. The estimate also includes {q3_private_count:,} private rooms and {len(affected) - q3_entire_count - q3_private_count:,} hotel or shared-room listings managed by qualifying accounts. Regulation may also affect residents sharing their homes, and the figures do not establish how many homes would return to long-term renting.
+"""))
+```
+
+```{python}
+#| output: true
+# Compare counts and local market shares for the same ten boroughs.
+import matplotlib.pyplot as plt
+
+plot_q3 = top10_q3.sort_values("affected_listings")
+fig, axes = plt.subplots(1, 2, figsize=(11, 5), sharey=True)
+axes[0].barh(plot_q3.index, plot_q3["affected_listings"], color="steelblue")
+axes[1].barh(plot_q3.index, plot_q3["share_of_borough_pct"], color="steelblue")
+axes[0].set(title="A. Potentially affected listings", xlabel="Number of listings")
+axes[1].set(title="B. Share of local Airbnb listings", xlabel="Share (%)", xlim=(0, 100))
+axes[1].axvline(100 * len(affected) / len(listings), color="0.3", linestyle="--",
+                label=f"London: {len(affected) / len(listings):.1%}")
+axes[0].bar_label(axes[0].containers[0], labels=[f"{v:,.0f}" for v in plot_q3["affected_listings"]], padding=3)
+for bar, value in zip(axes[1].containers[0], plot_q3["share_of_borough_pct"]):
+    axes[1].text(98, bar.get_y() + bar.get_height() / 2, f"{value:.1f}%",
+                 ha="right", va="center")
+axes[1].legend(loc="upper center", bbox_to_anchor=(0.5, -0.13), frameon=False)
+for ax in axes:
+    ax.spines[["top", "right"]].set_visible(False)
+axes[0].set_xlim(0, plot_q3["affected_listings"].max() * 1.18)
+fig.tight_layout()
+plt.show()
+```
+**Figure.** Potential policy exposure in the ten London authorities with the highest affected listing counts. Both panels show the same authorities; the dashed line marks the London-wide exposure rate. Source: Inside Airbnb (September 2026) [@insideairbnb2026].
+```{python}
+q3_top3_share = top10_q3["affected_listings"].head(3).sum() / len(affected)
+
+display(Markdown(f"""
+**Prioritise registration support in the most exposed boroughs.** {top10_q3.index[0]}, {top10_q3.index[1]} and {top10_q3.index[2]} account for {q3_top3_share:.1%} of potentially affected listings. Westminster alone has {borough_q3.loc['Westminster', 'affected_listings']:,}, representing {borough_q3.loc['Westminster', 'share_of_borough_pct']:.1f}% of its Airbnb market, compared with {len(affected) / len(listings):.1%} across London.
+
+**Separate registration from taxation.** Listings are not verified properties, and host accounts may represent agents rather than owners. Use registration to verify distinct properties, ownership and use before assessing additional Council Tax liability. The estimated coverage is not a count of taxable properties.
+"""))
+```
+
+## Question 4. Pros and cons of the opposition's proposal
+
+The table summarises the likely effects for three groups. The discussion that follows separates what the data show from what would depend on the design of the policy.
+
+| Who | Pros | Cons |
+|:-----------------------|:-----------------------|:-----------------------|
+| **Mayor** | P1. Shows action on housing; P2. Fits earlier City Hall positions | C1. Cannot raise the tax alone; C2. Overlaps a national register |
+| **Residents** | P3. Some homes may return to renting; P4. Lets become easier to trace | C3. Rents may not fall much; C4. Resident hosts and tenants could pay |
+| **City** | P5. Action can be focused; P6. Could raise revenue | C5. Hosts may avoid it; C6. Visitors may have less choice |
+
+### For the Mayor
+
+```{python}
+##| output: true
+display(Markdown(f"""
+**P1. Shows action on housing.** With {len(professional):,} professional landlords and {len(affected):,} affected listings, the issue is large enough to justify a public response.
+"""))
+```
+
+**P2. Fits earlier City Hall positions.** The Mayor has called for short-term let licensing to protect the housing supply [@mayoroflondon2023]. Supporting registration would be consistent with that position.
+
+**C1. Cannot raise the tax alone.** Boroughs bill and collect Council Tax, while the Mayor adds a share. Councils can already charge up to double on second homes [@mhclg2025]. A separate charge for professional landlords would, in our view, need a change in national law. Promising something City Hall cannot deliver could damage trust.
+
+**C2. Overlaps a national register.** England's register for short-term lets is expected to begin in March 2027 [@govuk2026letting]. A second London register could duplicate work and add costs for hosts and councils.
+
+### For residents
+
+```{python}
+#| output: true
+display(Markdown(f"""
+**P3. Some homes may return to renting.** Higher costs may lead some hosts to stop short-term letting. The proposal covers {(affected['room_type'] == 'Entire home/apt').sum():,} entire-home listings, although not every one would return to the long-term market.
+
+**P4. Lets become easier to trace.** Registration numbers and shared data could help councils check for rule breaking [@landlordzone2026]. Under our assumptions, {affected['id'].isin(df2['id']).sum():,} affected listings exceed 90 days without permission. Much of this benefit should already come from the national register.
+"""))
+```
+
+**C3. Rents may not fall much.** A London working paper using 2008 to 2017 data found that 10% more Airbnb properties in a ward raised rents by about 0.1% [@chaudhary2021]. Removing some listings may therefore bring limited relief.
+
+**C4. Resident hosts and tenants could pay.** Someone letting three rooms in their own home would count as a professional landlord. Council Tax is normally paid by the people living in a home [@mhclg2025], so a poorly drafted charge could fall on resident hosts or tenants. It should apply only to owners of whole homes used for short-term letting.
+
+### For the city
+
+```{python}
+#| output: true
+display(Markdown(f"""
+**P5. Action can be focused.** The leading ten boroughs contain {top10_q3['affected_listings'].sum() / len(affected):.1%} of affected listings, so councils could direct advice and enforcement to the places with the greatest volume.
+
+**P6. Could raise revenue.** Suppose each affected entire home paid an extra £1,600 a year, close to a Band D bill of £1,643 in Kensington and Chelsea [@rbkc2026]. Across {(affected['room_type'] == 'Entire home/apt').sum():,} entire homes, the maximum would be about £{(affected['room_type'] == 'Entire home/apt').sum() * 1600 / 1e6:.1f} million a year. This is not a forecast. Duplicate advertisements, existing second-home charges and changes in host behaviour could make the new income much lower.
+"""))
+```
+
+**C5. Hosts may avoid it.** A larger host could spread listings across accounts so that none holds more than two. Some properties may also move from Council Tax to business rates if they are available for at least 140 nights and actually let for at least 70 [@govuk2026rates]. Effective rules would need to identify owners and properties, not only accounts.
+
+**C6. Visitors may have less choice.** Fewer short-term lets could reduce accommodation options and visitor spending near residential areas. This risk is plausible, but the listing data cannot measure its size.
+
+Taken together, registration is the stronger part of the proposal because it improves information. The higher tax is less certain: it needs legal powers, careful targeting and checks against avoidance.
+
+## Question 5. An alternative approach to underused homes
+
+### Building opportunity around social mobility in London's underutilised housing
+
+#### An optimistic approach
+
+This question looks only at entire homes. For each one, estimated occupied nights over the last 365 days are divided by recorded available nights. A home below 50% is treated as potentially underused; homes with no recorded availability cannot be classified.
+
+```{python}
+# Q5 builds on the checked `listings` table; only the extra columns are read here
+Q5_THRESHOLD = 50          # "underused" means utilisation below this (%)
+Q5_MIN_HOMES = 100         # smallest borough sample shown in Chart 2
+Q5_DARK, Q5_LIGHT = "#075892", "#b8c4ce"
+
+q5_extra = pd.read_csv(
+    DATA_FILE,
+    usecols=["id", "availability_365", "estimated_revenue_l365d", "price"],
+    dtype={"id": "string", "price": "string"},
+)
+entire = listings[listings["room_type"] == "Entire home/apt"].merge(
+    q5_extra, on="id", how="left", validate="one_to_one"
+)
+entire["price"] = pd.to_numeric(
+    entire["price"].str.replace(r"[$£,]", "", regex=True), errors="coerce"
+)
+entire["utilisation_pct"] = (
+    100 * entire["estimated_occupancy_l365d"]
+    / entire["availability_365"].where(entire["availability_365"] > 0)
+)
+
+classified = entire[entire["utilisation_pct"].notna()].copy()
+classified["underused"] = classified["utilisation_pct"] < Q5_THRESHOLD
+underused = classified[classified["underused"]]
+underused_share = classified["underused"].mean()
+```
+
+```{python}
+#| output: true
+display(Markdown(f"""
+**{underused_share:.1%} of classifiable entire-home listings ({len(underused):,} of {len(classified):,}) fall below the {Q5_THRESHOLD}% threshold.** This suggests relatively low estimated occupancy across many listings, although it does not establish that these homes are genuinely vacant. A further {len(entire) - len(classified):,} entire homes have no recorded availability and are left out.
+"""))
+```
+
+### Evidence
+
+```{python}
+#| output: true
+# Chart 1: three plain groups instead of a pie
+use = classified["utilisation_pct"]
+groups = pd.Series({
+    "No estimated bookings": (use == 0).sum(),
+    f"Booked, but under {Q5_THRESHOLD}%": ((use > 0) & (use < Q5_THRESHOLD)).sum(),
+    f"{Q5_THRESHOLD}% or more": (use >= Q5_THRESHOLD).sum(),
+})
+assert groups.sum() == len(classified)
+
+fig, ax = plt.subplots(figsize=(9, 3))
+bars = ax.barh(groups.index, groups.values, color=[Q5_DARK, Q5_DARK, Q5_LIGHT])
+ax.bar_label(bars, padding=4,
+             labels=[f"{n / len(classified):.1%} ({n:,})" for n in groups])
+ax.invert_yaxis()
+ax.set_xlim(0, groups.max() * 1.3)
+ax.set_xticks([])
+ax.spines[["top", "right", "bottom"]].set_visible(False)
+ax.set_title("Chart 1. How much of their available time are entire homes booked?",
+             fontweight="bold")
+plt.tight_layout()
+plt.savefig(OUTPUT_DIR / "q5_utilisation.png", dpi=300, bbox_inches="tight")
+plt.show()
+```
+
+```{python}
+# Borough summary, in the same form as borough_q1 to borough_q3
+borough_q5 = classified.groupby("neighbourhood_cleansed").agg(
+    entire_homes=("id", "size"), underused=("underused", "sum")
+)
+borough_q5["share_of_borough_pct"] = (
+    100 * borough_q5["underused"] / borough_q5["entire_homes"]
+)
+assert borough_q5["underused"].sum() == len(underused)
+top10_q5 = (borough_q5[borough_q5["entire_homes"] >= Q5_MIN_HOMES]
+            .nlargest(10, "share_of_borough_pct"))
+borough_q5.to_csv(OUTPUT_DIR / "q5_borough_summary.csv")
+```
+
+```{python}
+#| output: true
+fig, ax = plt.subplots(figsize=(9, 5))
+bars = ax.barh(top10_q5.index, top10_q5["share_of_borough_pct"], color=Q5_DARK)
+ax.bar_label(bars, padding=4, bbox=dict(fc="white", ec="none", pad=1), labels=[
+    f"{r.share_of_borough_pct:.0f}% ({r.underused:,.0f} homes)"
+    for r in top10_q5.itertuples()])
+ax.axvline(100 * underused_share, color="#d9772b", linestyle="--",
+           label=f"London overall: {underused_share:.1%}")
+ax.invert_yaxis()
+ax.set_xlim(0, 100)
+ax.set_xlabel(f"Entire homes booked under {Q5_THRESHOLD}% of available days (%)")
+ax.spines[["top", "right"]].set_visible(False)
+ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.14), frameon=False)
+ax.set_title("Chart 2. Ten boroughs with the highest share of underused homes",
+             fontweight="bold")
+plt.tight_layout()
+plt.savefig(OUTPUT_DIR / "q5_boroughs.png", dpi=300, bbox_inches="tight")
+plt.show()
+```
+
+```{python}
+# Sensitivity test: change the threshold and the minimum availability
+rows = []
+for min_days in [1, 90]:
+    base = classified[classified["availability_365"] >= min_days]
+    for threshold in [30, 50, 70]:
+        rows.append({
+            "min_days": min_days,
+            "threshold": threshold,
+            "underused_pct": 100 * (base["utilisation_pct"] < threshold).mean(),
+        })
+sensitivity = pd.DataFrame(rows)
+```
+
+```{python}
+#| output: true
+display(Markdown(f"""
+Chart 3 changes the threshold to 30% and 70%, and repeats the test for listings with at least 90 available days. The share stays substantial, ranging from {sensitivity['underused_pct'].min():.1f}% to {sensitivity['underused_pct'].max():.1f}%. The indicator is still subject to the measurement limits noted above.
+"""))
+
+table = sensitivity.pivot(index="threshold", columns="min_days",
+                          values="underused_pct")
+table.index = [f"Under {t}%" for t in table.index]
+table.columns = ["Any availability", "At least 90 available days"]
+
+ax = table.plot.bar(figsize=(9, 4), rot=0, color=[Q5_DARK, "#6baed6"], width=0.75)
+for bars in ax.containers:
+    ax.bar_label(bars, fmt="%.0f%%", padding=2)
+ax.set_ylim(0, 100)
+ax.set_xlabel("Definition of underused")
+ax.set_ylabel("Share of entire homes (%)")
+ax.spines[["top", "right"]].set_visible(False)
+ax.legend(loc="upper left", frameon=False)
+ax.set_title("Chart 3. Does the result depend on the definition?", fontweight="bold")
+plt.tight_layout()
+plt.savefig(OUTPUT_DIR / "q5_sensitivity.png", dpi=300, bbox_inches="tight")
+plt.show()
+```
+
+### Nobody wins
+
+```{python}
+# Illustrative revenue for the underused homes
+current_revenue = underused["estimated_revenue_l365d"].sum()
+potential_revenue = (underused["availability_365"] * underused["price"]
+                     * Q5_THRESHOLD / 100).sum()
+```
+
+```{python}
+#| output: true
+display(Markdown(f"""
+These homes generated approximately **£{current_revenue / 1e6:,.2f} million** in estimated annual revenue, compared with an illustrative **£{potential_revenue / 1e9:,.3f} billion** at {Q5_THRESHOLD}% occupancy of recorded availability (Chart 4). However, this is not achievable income, as it ignores London's 90-night restriction [@camden_nd] and assumes sufficient demand at listed prices. The gap indicates theoretical capacity rather than realistic earnings. Encouraging genuinely underused properties towards long-term letting could benefit the city.
+"""))
+
+fig, ax = plt.subplots(figsize=(8, 4))
+values = [current_revenue / 1e6, potential_revenue / 1e6]
+bars = ax.bar(["Current estimate",
+               f"Theoretical, at {Q5_THRESHOLD}% occupancy"],
+              values, color=[Q5_DARK, Q5_LIGHT], width=0.55)
+ax.bar_label(bars, labels=[f"£{v:,.0f}m" for v in values], padding=3)
+ax.set_ylim(0, max(values) * 1.15)
+ax.set_yticks([])
+ax.spines[["top", "right", "left"]].set_visible(False)
+ax.set_title("Chart 4. Annual revenue of underused homes (not a forecast)",
+             fontweight="bold")
+plt.tight_layout()
+plt.savefig(OUTPUT_DIR / "q5_revenue.png", dpi=300, bbox_inches="tight")
+plt.show()
+```
+
+#### An optimistic idea
+
+##### Way forward for a targeted policy
+
+The evidence supports three measures, aimed at different levels and subject to further research:
+
+| Measure | Aimed at |
+|:----------------------------|:------------------------------------------|
+| **Vacancy levy** on entire homes left vacant for most of the year | Hosts who keep a property vacant while London needs housing |
+| **Income cap** on short-term earnings above local long-term rent | Professional landlords maximising income, while still allowing short-term sublets |
+| **Tax incentive** for returning empty homes to long-term letting | Owners willing to move out of the two groups above and support the housing market |
+
+Single-listing and spare-room hosts are protected by a minimum threshold. The opposition's register and higher Council Tax would apply to all professional landlords, however their homes are used, and could push costs onto tenants. This alternative targets idle stock and commercial operators.
+
+## Conclusion
+
+The case that Airbnb is wholly "out of control" is too broad. Under the stated assumptions, there is a significant group of listings that exceed 90 days without assumed permission, and professional landlords hold a large share of activity. Both are geographically uneven. A response is justified, but it should distinguish commercial portfolios and idle homes from residents letting occasionally.
+
+A sensible first step is to use the national register to check which listings are separate properties, who controls them and whether they have permission. City Hall and boroughs could then target enforcement and test any financial measure before extending it. Success should be judged by homes returned to long-term use and breaches resolved, not simply by the number of advertisements removed or the revenue collected.
+
+## Limitations
+
+Occupancy is estimated, and the last 365 days do not match a calendar year. Superhost status is a service badge, not evidence of planning permission. A listing is not always a separate property, and a host account is not necessarily a landlord. The snapshots cannot show change caused by policy. Question 5 compares historical occupancy with snapshot availability, making its indicator exploratory rather than a direct measure of utilisation. Its revenue scenario also ignores the 90-night limit and actual demand.
+
+## References {.unnumbered}
+
+::: {#refs}
+:::
+
+```{python}
+# Export results
+df2.to_csv(OUTPUT_DIR / "q1_out_of_control_listings.csv", index=False)
+professional.sort_values(ascending=False).to_csv(OUTPUT_DIR / "q2_professional_landlords.csv")
+affected.to_csv(OUTPUT_DIR / "q3_affected_listings.csv", index=False)
+borough_q1.to_csv(OUTPUT_DIR / "q1_borough_summary.csv")
+borough_q2.to_csv(OUTPUT_DIR / "q2_borough_summary.csv")
+borough_q3.to_csv(OUTPUT_DIR / "q3_borough_summary.csv")
+print("Saved CSV files and maps to", OUTPUT_DIR)
+```
