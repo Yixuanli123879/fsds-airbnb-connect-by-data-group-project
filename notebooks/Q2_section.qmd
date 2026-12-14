@@ -1,0 +1,84 @@
+## Question 2. How many professional landlords are there?
+
+Earlier London research distinguished hosts with one or two listings from those with three or more [@cromarty2024, p. 25]. We use three as a working threshold for professional hosting. Counting entire homes and private rooms together across London captures hosts who offer both, even across boroughs.
+
+```{python}
+#| output: true
+eligible = listings[listings["room_type"].isin(LANDLORD_ROOM_TYPES)]
+listings_per_host = eligible.groupby("host_id")["id"].count().rename("listing_count")
+professional = listings_per_host[listings_per_host > LANDLORD_LIMIT]
+professional_ids = professional.index
+
+pro_listings = eligible[eligible["host_id"].isin(professional_ids)]
+borough_q2 = pd.DataFrame({
+    "landlords": pro_listings.groupby("neighbourhood_cleansed")["host_id"].nunique(),
+    "share_managed_pct": 100 * pro_listings.groupby("neighbourhood_cleansed").size()
+                         / eligible.groupby("neighbourhood_cleansed").size(),
+}).fillna(0)
+
+# Count each account once citywide, even if active in multiple boroughs.
+host_share = len(professional) / len(listings_per_host)
+listing_share = len(pro_listings) / len(eligible)
+assert len(pro_listings) == professional.sum()
+assert pro_listings.host_id.nunique() == len(professional)
+
+def plot_q2():
+    import matplotlib.ticker as mt
+    from matplotlib.colors import Normalize
+    shapes = boroughs.merge(borough_q2, left_on="name", right_index=True,
+                            how="left", validate="one_to_one")
+    assert shapes["landlords"].notna().all()
+    fig = plt.figure(figsize=(10, 7.8), facecolor="white")
+    navy = "#103452"
+    fig.text(.02,.955,"Professional hosting across London",size=19,weight="bold",color=navy)
+    for x, number, label in [
+        (.02, f"{len(professional):,}", "Professional host accounts"),
+        (.37, f"{host_share:.1%}", "Share of eligible hosts"),
+        (.68, f"{listing_share:.1%}", "Share of eligible listings managed")]:
+        fig.text(x,.871,number,fontsize=28,color="#075892",weight="bold")
+        fig.text(x,.836,label,fontsize=12,color=navy)
+    for x,col,title in [(.02,"landlords","Active professional hosts"),
+                        (.53,"share_managed_pct","Share of listings they manage")]:
+        pct = col == "share_managed_pct"
+        fig.text(x,.766,title,size=15,color=navy,weight="bold")
+        ax = fig.add_axes([x,.365,.45,.386])
+        scale = Normalize(0,shapes[col].max())
+        shapes.plot(column=col,cmap="Blues",norm=scale,ax=ax,
+                    edgecolor="#728da3",linewidth=.55)
+        ax.set_axis_off()
+        bar = fig.colorbar(plt.cm.ScalarMappable(norm=scale,cmap="Blues"),
+                cax=fig.add_axes([x+.018,.338,.414,.014]),orientation="horizontal")
+        bar.outline.set_visible(False)
+        bar.locator = mt.MaxNLocator(5)
+        bar.formatter = mt.StrMethodFormatter("{x:.0f}%" if pct else "{x:,.0f}")
+        bar.update_ticks()
+        bar.ax.tick_params(labelsize=10,length=2)
+        fig.text(x,.254,"Top 5 boroughs",size=12,weight="bold",color="#075892")
+        for j,(_,row) in enumerate(shapes.nlargest(5,col).iterrows()):
+            y=.211-.040*j
+            val=f"{row[col]:.1f}%" if pct else f"{row[col]:,.0f}"
+            fig.text(x,y,str(j+1)+".  "+row["name"],size=12,color=navy)
+            fig.text(x+.442,y,val,size=12,ha="right",color=navy,weight="bold")
+    fig.savefig(OUTPUT_DIR / "q2_maps.png",dpi=240,bbox_inches="tight")
+    plt.show()
+    plt.close(fig)
+
+plot_q2()
+```
+
+```{python}
+#| output: true
+display(Markdown(f"""
+**{len(professional):,} of {len(listings_per_host):,} eligible host accounts manage {listing_share:.1%} of listings.** Checking these portfolios first would let councils review more listings while contacting fewer hosts.
+"""))
+```
+
+```{python}
+#| output: true
+display(Markdown(f"""
+{borough_q2['landlords'].idxmax()} has the most qualifying accounts ({borough_q2['landlords'].max():,.0f}). The highest local share of eligible listings they manage is in the {borough_q2['share_managed_pct'].idxmax()} ({borough_q2['share_managed_pct'].max():.1f}%). Accounts can appear in several boroughs, so local counts cannot be added.
+
+The threshold can include residents renting several rooms and miss owners using multiple accounts. Councils should verify ownership and property use before applying any charge.
+"""))
+```
+
